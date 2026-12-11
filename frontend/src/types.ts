@@ -27,6 +27,26 @@ export type Cycle = {
   can_close: boolean;
   can_reopen: boolean;
 };
+export type ArchiveEntry = {
+  type: "cycle" | "area" | "requirement";
+  id: number;
+  title: string;
+  code: string;
+  cycle: { id: number; title: string };
+  area: { id: number; title: string; code: string } | null;
+  archived_at: string;
+  archived_directly: boolean;
+  direct_archived_at: string | null;
+  archive_source: { type: "cycle" | "area" | "requirement"; id: number; title: string; archived_at: string };
+  archive_reason: string;
+  archived_by: string | null;
+  direct_archive_reason: string;
+  direct_archived_by: string | null;
+  can_restore: boolean;
+  restore_blocked_by: { type: "cycle" | "area"; id: number; title: string } | null;
+  restore_unavailable_reason: string;
+  responsible: string;
+};
 export type Summary = {
   total: number;
   overdue_count: number;

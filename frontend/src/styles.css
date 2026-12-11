@@ -838,6 +838,34 @@ img.logo.mabini-logo {
   gap: 13px;
   margin: 0 0 22px;
 }
+.archive-page { display: grid; gap: 18px; }
+.archive-page .page-heading { margin-bottom: 0; }
+.archive-filters {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(150px, 1fr));
+  align-items: end;
+  gap: 14px;
+  padding: 18px;
+}
+.archive-filters label { margin: 0; font-size: 12px; font-weight: 600; }
+.archive-filters input, .archive-filters select { min-height: 44px; margin-top: 6px; font-weight: 400; }
+.archive-table table { min-width: 940px; }
+.archive-table td { vertical-align: top; padding-top: 18px; padding-bottom: 18px; }
+.archive-table td:first-child { min-width: 190px; }
+.archive-table td:nth-child(2) { min-width: 180px; }
+.archive-table td:nth-child(3) { min-width: 250px; }
+.archive-table td:last-child { min-width: 190px; }
+.archive-table td small { max-width: 300px; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.archive-table .archive-source { color: #34445c; }
+.archive-table .archive-reason { margin-top: 5px; color: #68788e; }
+.archive-table .archive-restore { min-height: 38px; white-space: nowrap; }
+.archive-table .archive-restore svg { vertical-align: middle; }
+.archive-table .archive-direct-badge { display: inline-block; margin-top: 7px; color: #79510c; background: #fff3cd; border: 1px solid #f1d989; }
+.archive-table .restore-blocked { display: block; max-width: 210px; color: #7b4e11; font-size: 12px; }
+.archive-table .archive-readonly { color: #738097; font-size: 12px; }
+.archive-empty { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 44px 20px; color: #61728a; }
+.archive-empty h2 { margin: 4px 0 0; color: #17243a; font-size: 18px; }
+.archive-empty p { margin: 0; }
 .filters select {
   width: 220px;
 }
@@ -1563,6 +1591,7 @@ dialog::backdrop {
   .content {
     padding: 20px;
   }
+  .archive-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .login-page {
     grid-template-columns: 1fr 1fr;
     gap: 30px;
@@ -1680,6 +1709,8 @@ dialog::backdrop {
   .content {
     padding: 15px;
   }
+  .archive-filters { grid-template-columns: 1fr; padding: 15px; }
+  .archive-filters input, .archive-filters select { width: 100%; }
   .page-heading {
     margin: 20px 0;
     flex-wrap: wrap;

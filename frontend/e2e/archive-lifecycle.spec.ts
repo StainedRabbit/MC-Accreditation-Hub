@@ -35,12 +35,14 @@ test("archive and restore requirement and cycle without losing history", async (
   const archived = await (await page.request.get("/api/reports/compliance/?cycle=" + cycle + "&archived=1")).json();
   expect(archived.rows).toHaveLength(1);
   expect(archived.denominator).toBe(current.denominator);
-  await page.getByRole("button", { name: "Requirements", exact: true }).click();
-  await page.locator("table tbody tr").getByRole("button", { name: /View/ }).click();
-  await page.getByRole("button", { name: "Restore requirement" }).click();
+  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Archive", exact: true })).toBeVisible();
+  await expect(page.locator(".archive-table tbody tr")).toContainText(title || "");
+  await page.locator(".archive-table tbody tr").getByRole("button", { name: /Restore/ }).click();
+  await expect(page.getByRole("dialog", { name: "Restore requirement" })).toBeVisible();
   await page.getByLabel("Reason for restoring").fill("Return requirement to current monitoring.");
   await page.getByRole("dialog").getByRole("button", { name: "Restore requirement" }).click();
-  await expect(page.getByRole("checkbox", { name: "Archived requirements" })).not.toBeChecked();
+  await expect(page.getByText("Nothing has been archived yet")).toBeVisible();
   await page.getByRole("button", { name: "Dashboard", exact: true }).click();
   await page.getByRole("button", { name: "Close cycle" }).click();
   await page.getByLabel("Reason for closing").fill("Pilot review is complete.");
@@ -50,9 +52,17 @@ test("archive and restore requirement and cycle without losing history", async (
   await page.getByRole("dialog").getByRole("button", { name: "Archive cycle" }).click();
   await expect(page.getByRole("checkbox", { name: "Show archived cycles" })).toBeChecked();
   await expect(page.getByText(/Archived cycle · Preserved records are read-only/)).toBeVisible();
-  await page.getByRole("button", { name: "Restore cycle" }).click();
+  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  const inheritedRequirement = page.locator(".archive-table tbody tr").filter({ hasText: title || "" });
+  await expect(inheritedRequirement).toContainText("Inherited from Cycle");
+  await expect(inheritedRequirement).toContainText("Restore cycle");
+  await page.locator(".archive-table tbody tr").filter({ has: page.locator(".archive-restore") }).first()
+    .getByRole("button", { name: /Restore/ }).click();
+  await expect(page.getByRole("dialog", { name: "Restore cycle" })).toBeVisible();
   await page.getByLabel("Reason for restoring").fill("Return to closed records.");
   await page.getByRole("dialog").getByRole("button", { name: "Restore cycle" }).click();
+  await expect(page.getByText("Nothing has been archived yet")).toBeVisible();
+  await page.getByRole("button", { name: "Dashboard", exact: true }).click();
   await expect(page.getByText(/Closed cycle · Records are read-only/)).toBeVisible();
   await page.getByRole("button", { name: "Reopen cycle" }).click();
   await page.getByLabel("Reason for reopening").fill("Resume authorized work.");

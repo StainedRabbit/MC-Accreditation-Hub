@@ -552,6 +552,147 @@ class CycleRestoreView(APIView):
         return Response({'detail': 'Cycle restored to Closed. Reopen separately to resume work.', 'archived_at': None})
 
 
+class ArchiveView(APIView):
+    """Cross-cycle index of archived lifecycle records the requester can access."""
+
+    def get(self, request):
+        record_type = request.query_params.get('type', '')
+        if record_type not in ('', 'cycle', 'area', 'requirement'):
+            raise ValidationError({'type': 'Use cycle, area, or requirement.'})
+        cycle_id = query_id(request, 'cycle')
+        area_id = query_id(request, 'area')
+        term = query_text(request, 'search')
+
+        accessible_areas = areas_for(request.user).select_related('cycle')
+        coordinator_area_ids = set(areas_for(request.user, ['coordinator']).values_list('id', flat=True))
+        cyclewide_coordinator_ids = set(request.user.assignments.filter(
+            role='coordinator', area__isnull=True).values_list('cycle_id', flat=True))
+
+        def source(kind, record, archived_at):
+            return {'type': kind, 'id': record.pk, 'title': record.title, 'archived_at': archived_at}
+
+        def metadata_visible(kind, record):
+            if kind == 'cycle':
+                return record.pk in cyclewide_coordinator_ids
+            area_id_for_record = record.area_id if kind == 'requirement' else record.pk
+            return area_id_for_record in coordinator_area_ids
+
+        def actor_name(record):
+            actor = record.archived_by
+            return (actor.get_full_name() or actor.username) if actor else None
+
+        entries = []
+        if record_type in ('', 'cycle'):
+            cycles = Cycle.objects.filter(areas__in=accessible_areas).select_related('archived_by').distinct().order_by('-id')
+            if cycle_id:
+                cycles = cycles.filter(pk=cycle_id)
+            if area_id:
+                cycles = cycles.filter(areas__in=accessible_areas.filter(pk=area_id))
+            if term:
+                cycles = cycles.filter(title__icontains=term)
+            for cycle in cycles.filter(archived_at__isnull=False):
+                visible = cycle.pk in cyclewide_coordinator_ids
+                entries.append({
+                    'type': 'cycle', 'id': cycle.pk, 'title': cycle.title, 'code': '',
+                    'cycle': {'id': cycle.pk, 'title': cycle.title}, 'area': None,
+                    'archived_at': cycle.archived_at, 'archived_directly': True,
+                    'direct_archived_at': cycle.archived_at,
+                    'archive_source': source('cycle', cycle, cycle.archived_at),
+                    'archive_reason': cycle.archive_reason if visible else '',
+                    'archived_by': actor_name(cycle) if visible else None,
+                    'direct_archive_reason': cycle.archive_reason if visible else '',
+                    'direct_archived_by': actor_name(cycle) if visible else None,
+                    'can_restore': visible and cycle.status == 'closed', 'restore_blocked_by': None,
+                    'restore_unavailable_reason': ('A cycle must be closed before it can be restored.' if cycle.status != 'closed' else
+                                                   'A cycle-wide Coordinator grant is required to restore this cycle.' if not visible else ''),
+                    'responsible': '',
+                })
+
+        if record_type in ('', 'area'):
+            areas = accessible_areas.select_related('archived_by', 'cycle__archived_by')
+            if cycle_id:
+                areas = areas.filter(cycle_id=cycle_id)
+            if area_id:
+                areas = areas.filter(pk=area_id)
+            if term:
+                areas = areas.filter(Q(title__icontains=term) | Q(code__icontains=term) |
+                                     Q(cycle__title__icontains=term))
+            areas = areas.filter(Q(archived_at__isnull=False) | Q(cycle__archived_at__isnull=False))
+            for area in areas:
+                inherited = bool(area.cycle.archived_at)
+                source_kind, source_record = ('cycle', area.cycle) if inherited else ('area', area)
+                source_date = source_record.archived_at
+                visible = metadata_visible(source_kind, source_record)
+                direct_visible = area.pk in coordinator_area_ids
+                entries.append({
+                    'type': 'area', 'id': area.pk, 'title': area.title, 'code': area.code,
+                    'cycle': {'id': area.cycle_id, 'title': area.cycle.title},
+                    'area': {'id': area.pk, 'title': area.title, 'code': area.code},
+                    'archived_at': source_date, 'archived_directly': bool(area.archived_at),
+                    'direct_archived_at': area.archived_at,
+                    'archive_source': source(source_kind, source_record, source_date),
+                    'archive_reason': source_record.archive_reason if visible else '',
+                    'archived_by': actor_name(source_record) if visible else None,
+                    'direct_archive_reason': area.archive_reason if direct_visible and area.archived_at else '',
+                    'direct_archived_by': actor_name(area) if direct_visible and area.archived_at else None,
+                    'can_restore': bool(area.archived_at) and not inherited and area.cycle.status == 'active' and area.pk in coordinator_area_ids,
+                    'restore_blocked_by': ({'type': 'cycle', 'id': area.cycle_id, 'title': area.cycle.title} if inherited else None),
+                    'restore_unavailable_reason': ('Reopen the cycle before restoring this area.' if area.archived_at and not inherited and area.cycle.status != 'active' else
+                                                   'Coordinator access in this area is required to restore it.' if area.archived_at and not inherited and area.pk not in coordinator_area_ids else ''),
+                    'responsible': '',
+                })
+
+        if record_type in ('', 'requirement'):
+            requirements = Requirement.objects.filter(area__in=accessible_areas).select_related(
+                'archived_by', 'area__archived_by', 'area__cycle__archived_by')
+            if cycle_id:
+                requirements = requirements.filter(area__cycle_id=cycle_id)
+            if area_id:
+                requirements = requirements.filter(area_id=area_id)
+            if term:
+                requirements = requirements.filter(Q(title__icontains=term) | Q(code__icontains=term) |
+                                                   Q(description__icontains=term) | Q(responsible__icontains=term) |
+                                                   Q(area__title__icontains=term) | Q(area__code__icontains=term) |
+                                                   Q(area__cycle__title__icontains=term))
+            requirements = requirements.filter(Q(archived_at__isnull=False) |
+                                               Q(area__archived_at__isnull=False) |
+                                               Q(area__cycle__archived_at__isnull=False))
+            for requirement in requirements:
+                area = requirement.area
+                cycle = area.cycle
+                if cycle.archived_at:
+                    source_kind, source_record = 'cycle', cycle
+                elif area.archived_at:
+                    source_kind, source_record = 'area', area
+                else:
+                    source_kind, source_record = 'requirement', requirement
+                source_date = source_record.archived_at
+                visible = metadata_visible(source_kind, source_record)
+                direct_visible = area.pk in coordinator_area_ids
+                blocked_by = ({'type': 'cycle', 'id': cycle.pk, 'title': cycle.title} if cycle.archived_at else
+                              {'type': 'area', 'id': area.pk, 'title': area.title} if area.archived_at else None)
+                entries.append({
+                    'type': 'requirement', 'id': requirement.pk, 'title': requirement.title, 'code': requirement.code,
+                    'cycle': {'id': cycle.pk, 'title': cycle.title},
+                    'area': {'id': area.pk, 'title': area.title, 'code': area.code},
+                    'archived_at': source_date, 'archived_directly': bool(requirement.archived_at),
+                    'direct_archived_at': requirement.archived_at,
+                    'archive_source': source(source_kind, source_record, source_date),
+                    'archive_reason': source_record.archive_reason if visible else '',
+                    'archived_by': actor_name(source_record) if visible else None,
+                    'direct_archive_reason': requirement.archive_reason if direct_visible and requirement.archived_at else '',
+                    'direct_archived_by': actor_name(requirement) if direct_visible and requirement.archived_at else None,
+                    'can_restore': bool(requirement.archived_at) and not cycle.archived_at and not area.archived_at and
+                                   cycle.status == 'active' and area.pk in coordinator_area_ids,
+                    'restore_blocked_by': blocked_by,
+                    'restore_unavailable_reason': ('Reopen the cycle before restoring this requirement.' if requirement.archived_at and not blocked_by and cycle.status != 'active' else
+                                                   'Coordinator access in this area is required to restore this requirement.' if requirement.archived_at and not blocked_by and area.pk not in coordinator_area_ids else ''),
+                    'responsible': requirement.responsible,
+                })
+
+        return Response(sorted(entries, key=lambda entry: (entry['archived_at'], entry['type'], entry['id']), reverse=True))
+
+
 class AreasView(APIView):
     def get(self, request):
         if request.query_params.get('assignment_candidates') == '1':

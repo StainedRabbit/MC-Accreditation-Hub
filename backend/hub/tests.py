@@ -2173,3 +2173,67 @@ class ArchiveLifecycleTests(WorkflowFixture, TestCase):
         self.assertEqual(self.client.get('/api/requirements/', {'archived': '1'}).data, [])
         self.assertEqual(self.client.get(f'/api/requirements/{self.requirement.id}/').status_code, 404)
         self.assertEqual(self.client.post(f'/api/requirements/{self.requirement.id}/restore/', {'rationale': 'No grant.'}, format='json').status_code, 404)
+
+    def test_archive_index_filters_and_redacts_metadata_by_role(self):
+        self.client.force_authenticate(self.coordinator)
+        self.client.post(f'/api/requirements/{self.requirement.id}/archive/',
+                         {'rationale': 'Preserve the historical requirement.'}, format='json')
+        url = '/api/archive/'
+        all_rows = self.client.get(url)
+        self.assertEqual(all_rows.status_code, 200)
+        self.assertEqual([(row['type'], row['id']) for row in all_rows.data], [('requirement', self.requirement.id)])
+        requirement_row = all_rows.data[0]
+        self.assertTrue(requirement_row['archived_directly'])
+        self.assertTrue(requirement_row['can_restore'])
+        self.assertEqual(requirement_row['archive_reason'], 'Preserve the historical requirement.')
+        filtered = self.client.get(url, {'type': 'requirement', 'cycle': self.cycle.id,
+                                         'area': self.area.id, 'search': 'Faculty Plan'})
+        self.assertEqual([row['id'] for row in filtered.data], [self.requirement.id])
+        self.assertEqual(self.client.get(url, {'type': 'document'}).status_code, 400)
+        self.client.force_authenticate(self.viewer)
+        viewer_row = self.client.get(url).data[0]
+        self.assertEqual((viewer_row['archive_reason'], viewer_row['direct_archive_reason'], viewer_row['archived_by']), ('', '', None))
+        self.assertFalse(viewer_row['can_restore'])
+        self.client.force_authenticate(self.outsider)
+        self.assertEqual(self.client.get(url).data, [])
+
+    def test_archive_index_includes_inherited_descendants_and_restore_blockers(self):
+        self.client.force_authenticate(self.coordinator)
+        self.assertEqual(self.client.post(f'/api/requirements/{self.requirement.id}/archive/',
+            {'rationale': 'Direct requirement archive.'}, format='json').status_code, 200)
+        self.assertEqual(self.client.post(f'/api/areas/{self.area.id}/archive/',
+            {'rationale': 'Direct area archive.'}, format='json').status_code, 200)
+        self.assertEqual(self.client.post(f'/api/cycles/{self.cycle.id}/close/',
+            {'rationale': 'Cycle review finished.'}, format='json').status_code, 200)
+        self.assertEqual(self.client.post(f'/api/cycles/{self.cycle.id}/archive/',
+            {'rationale': 'Preserve the closed cycle.'}, format='json').status_code, 200)
+
+        rows = self.client.get('/api/archive/').data
+        by_key = {(row['type'], row['id']): row for row in rows}
+        cycle_row = by_key[('cycle', self.cycle.id)]
+        area_row = by_key[('area', self.area.id)]
+        requirement_row = by_key[('requirement', self.requirement.id)]
+        self.assertTrue(cycle_row['can_restore'])
+        self.assertEqual(area_row['restore_blocked_by']['type'], 'cycle')
+        self.assertTrue(area_row['archived_directly'])
+        self.assertEqual(requirement_row['restore_blocked_by']['type'], 'cycle')
+        self.assertTrue(requirement_row['archived_directly'])
+        self.assertEqual(requirement_row['archive_source']['type'], 'cycle')
+
+        self.assertEqual(self.client.post(f'/api/cycles/{self.cycle.id}/restore/',
+            {'rationale': 'Restore the closed parent first.'}, format='json').status_code, 200)
+        after_cycle_restore = {(row['type'], row['id']): row for row in self.client.get('/api/archive/').data}
+        self.assertNotIn(('cycle', self.cycle.id), after_cycle_restore)
+        self.assertEqual(after_cycle_restore[('area', self.area.id)]['restore_unavailable_reason'],
+                         'Reopen the cycle before restoring this area.')
+        self.assertEqual(self.client.post(f'/api/cycles/{self.cycle.id}/reopen/',
+            {'rationale': 'Resume work before restoring children.'}, format='json').status_code, 200)
+        self.assertEqual(self.client.post(f'/api/areas/{self.area.id}/restore/',
+            {'rationale': 'Restore the area.'}, format='json').status_code, 200)
+        ready_requirement = {(row['type'], row['id']): row for row in self.client.get('/api/archive/').data}[
+            ('requirement', self.requirement.id)]
+        self.assertTrue(ready_requirement['can_restore'])
+        self.assertIsNone(ready_requirement['restore_blocked_by'])
+        self.assertEqual(self.client.post(f'/api/requirements/{self.requirement.id}/restore/',
+            {'rationale': 'Restore the requirement.'}, format='json').status_code, 200)
+        self.assertEqual(self.client.get('/api/archive/').data, [])

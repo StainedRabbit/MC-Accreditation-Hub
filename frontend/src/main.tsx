@@ -9,6 +9,8 @@ import {
   ClipboardCheck,
   History,
   Search,
+  Archive,
+  RotateCcw,
   LogOut,
   Menu,
   X,
@@ -49,6 +51,7 @@ import type {
   AssignmentCandidate,
   SearchResults,
   ComplianceReport,
+  ArchiveEntry,
 } from "./types";
 import "./styles.css";
 
@@ -338,6 +341,7 @@ const nav = [
   ["documents", "Evidence Repository", Folder],
   ["reviews", "Evidence Verification", ClipboardCheck],
   ["compliance", "Compliance Monitoring", CircleCheck],
+  ["archive", "Archive", Archive],
   ["search", "Search", Search],
   ["reports", "Reports", FileText],
   ["audit", "Audit Trail", History],
@@ -349,10 +353,125 @@ const subtitles: Record<string, string> = {
   documents: "Digital repository of accreditation documents",
   reviews: "Review submitted evidence and record decisions",
   compliance: "Track compliance across all accreditation areas",
+  archive: "Browse and restore archived cycles, areas, and requirements",
   search: "Find requirements and evidence you are authorized to access",
   reports: "Printable compliance summaries and CSV export",
   audit: "System activity and change log",
 };
+
+function ArchivePage({ refreshKey, onRestore }: {
+  refreshKey: number;
+  onRestore: (target: { kind: "cycle" | "area" | "requirement"; id: number; title: string }) => void;
+}) {
+  const [entries, setEntries] = useState<ArchiveEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [retryKey, setRetryKey] = useState(0);
+  const [search, setSearch] = useState("");
+  const [kind, setKind] = useState("");
+  const [cycle, setCycle] = useState("");
+  const [area, setArea] = useState("");
+  const generation = useRef(0);
+  useEffect(() => {
+    const current = ++generation.current;
+    setLoading(true);
+    setError("");
+    api<ArchiveEntry[]>("archive/").then((rows) => {
+      if (current === generation.current) setEntries(rows);
+    }).catch((e) => {
+      if (current === generation.current) setError((e as Error).message);
+    }).finally(() => {
+      if (current === generation.current) setLoading(false);
+    });
+    return () => { generation.current += 1; };
+  }, [refreshKey, retryKey]);
+
+  useEffect(() => {
+    const cycleIds = new Set(entries.map((entry) => String(entry.cycle.id)));
+    const areaIds = new Set(entries.flatMap((entry) => entry.area ? [String(entry.area.id)] : []));
+    if (cycle && !cycleIds.has(cycle)) setCycle("");
+    if (area && !areaIds.has(area)) setArea("");
+  }, [entries]);
+
+  const cycles = [...new Map(entries.map((entry) => [entry.cycle.id, entry.cycle] as const)).values()]
+    .sort((a, b) => a.title.localeCompare(b.title));
+  const areas = [...new Map(entries.filter((entry) => entry.area)
+    .map((entry) => [entry.area!.id, { ...entry.area!, cycleTitle: entry.cycle.title }] as const)).values()]
+    .sort((a, b) => `${a.cycleTitle} ${a.title}`.localeCompare(`${b.cycleTitle} ${b.title}`));
+  const archivedCyclesByArea = new Map<number, Set<number>>();
+  entries.forEach((entry) => {
+    if (entry.area) {
+      const cycleIds = archivedCyclesByArea.get(entry.area.id) || new Set<number>();
+      cycleIds.add(entry.cycle.id);
+      archivedCyclesByArea.set(entry.area.id, cycleIds);
+    }
+  });
+  const filtered = entries.filter((entry) => {
+    const matchesKind = !kind || entry.type === kind;
+    const matchesCycle = !cycle || String(entry.cycle.id) === cycle;
+    const selectedArea = Number(area);
+    const matchesArea = !area || entry.area?.id === selectedArea ||
+      (entry.type === "cycle" && Boolean(archivedCyclesByArea.get(selectedArea)?.has(entry.cycle.id)));
+    const searchText = [entry.title, entry.code, entry.responsible, entry.cycle.title,
+      entry.area?.title, entry.area?.code, entry.archive_source.title, entry.archive_reason,
+      entry.direct_archive_reason].filter(Boolean).join(" ").toLowerCase();
+    return matchesKind && matchesCycle && matchesArea && searchText.includes(search.trim().toLowerCase());
+  });
+  const typeLabel = (value: ArchiveEntry["type"]) => value === "area" ? "Accreditation area" : value === "cycle" ? "Cycle" : "Requirement";
+
+  return <section className="archive-page">
+    <div className="page-heading">
+      <div>
+        <h1>Archived records</h1>
+        <p>{loading ? "Loading archived records…" : `${filtered.length} archived ${filtered.length === 1 ? "record" : "records"}`}</p>
+      </div>
+    </div>
+    <div className="archive-filters panel">
+      <label>Search<input aria-label="Search archived records" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, code, cycle, area, or reason" /></label>
+      <label>Record type<select aria-label="Filter archived records by type" value={kind} onChange={(event) => setKind(event.target.value)}>
+        <option value="">All types</option><option value="cycle">Cycles</option><option value="area">Areas</option><option value="requirement">Requirements</option>
+      </select></label>
+      <label>Cycle<select aria-label="Filter archived records by cycle" value={cycle} onChange={(event) => setCycle(event.target.value)}>
+        <option value="">All cycles</option>{cycles.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
+      </select></label>
+      <label>Area<select aria-label="Filter archived records by area" value={area} onChange={(event) => setArea(event.target.value)}>
+        <option value="">All areas</option>{areas.map((entry) => <option key={entry.id} value={entry.id}>{entry.title} · {entry.cycleTitle}</option>)}
+      </select></label>
+    </div>
+    {error && <><ErrorBox error={error} /><button className="link" onClick={() => setRetryKey((key) => key + 1)}>Retry loading archived records</button></>}
+    {loading && <div className="loading-line" role="status">Loading archived records…</div>}
+    {!loading && !error && !filtered.length && <div className="panel empty archive-empty">
+      <Archive size={24} aria-hidden="true" />
+      <h2>{entries.length ? "No archived records match these filters" : "Nothing has been archived yet"}</h2>
+      <p>{entries.length ? "Try changing or clearing a filter." : "Archived cycles, accreditation areas, and requirements will appear here."}</p>
+    </div>}
+    {!loading && !error && !!filtered.length && <div className="panel table-wrap archive-table">
+      <table>
+        <thead><tr><th scope="col">Record</th><th scope="col">Location</th><th scope="col">Archive details</th><th scope="col">Restore</th></tr></thead>
+        <tbody>{filtered.map((entry) => {
+          const inherited = entry.archive_source.type !== entry.type;
+          return <tr key={`${entry.type}:${entry.id}`}>
+            <td><strong>{entry.title}</strong><small>{typeLabel(entry.type)}{entry.code ? ` · ${entry.code}` : ""}</small>
+              {entry.archived_directly && inherited && <span className="badge archive-direct-badge">Also archived directly</span>}
+            </td>
+            <td><strong>{entry.cycle.title}</strong><small>{entry.area ? `${entry.area.title}${entry.area.code ? ` · ${entry.area.code}` : ""}` : "Cycle record"}</small></td>
+            <td><span className="archive-source">{inherited ? `Inherited from ${typeLabel(entry.archive_source.type)}` : "Archived directly"}: {entry.archive_source.title}</span>
+              <small>{dateTime(entry.archived_at)}</small>
+              {entry.archived_by && <small>Archived by {entry.archived_by}</small>}
+              {entry.archive_reason && <small className="archive-reason">Reason: {entry.archive_reason}</small>}
+              {entry.archived_directly && inherited && entry.direct_archived_at && <small>Direct archive date: {dateTime(entry.direct_archived_at)}</small>}
+              {entry.archived_directly && inherited && entry.direct_archived_by && <small>Directly archived by {entry.direct_archived_by}</small>}
+              {entry.archived_directly && inherited && entry.direct_archive_reason && <small className="archive-reason">Direct archive reason: {entry.direct_archive_reason}</small>}
+            </td>
+            <td>{entry.restore_blocked_by ? <span className="restore-blocked">Restore {entry.restore_blocked_by.type} “{entry.restore_blocked_by.title}” first.</span>
+              : entry.can_restore ? <button className="secondary archive-restore" onClick={() => onRestore({ kind: entry.type, id: entry.id, title: entry.title })}><RotateCcw size={15} /> Restore</button>
+              : <span className="archive-readonly">{entry.restore_unavailable_reason || "Read only"}</span>}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>}
+  </section>;
+}
 
 function AuditTrail({ cycle, security }: { cycle: string; security: boolean }) {
   const [kind, setKind] = useState<"academic" | "security">(security ? "security" : "academic");
@@ -544,6 +663,7 @@ function App() {
   const [security, setSecurity] = useState(false),
     [cycleTransition, setCycleTransition] = useState<"close" | "reopen" | null>(null),
     [archiveTransition, setArchiveTransition] = useState<{ kind: "cycle" | "area" | "requirement"; action: "archive" | "restore"; id: number; title: string } | null>(null);
+  const [archiveRevision, setArchiveRevision] = useState(0);
   const [areaForm, setAreaForm] = useState<Area | "new" | null>(null);
   const [areaAccess, setAreaAccess] = useState<Area | null>(null);
   const [areaComments, setAreaComments] = useState<Area | null>(null);
@@ -956,6 +1076,7 @@ function App() {
       setShowArchivedRequirements(action === "archive");
     }
     setArchiveTransition(null);
+    setArchiveRevision((revision) => revision + 1);
     await changed(result.detail);
   }
   if (initializing)
@@ -1178,6 +1299,7 @@ function App() {
               setNotificationTarget({ requirement: item.requirement_id, cycle: targetCycle });
               if (cycle !== targetCycle) setCycle(targetCycle);
             }} />
+            {!!cycles.length && <>
             <select
               aria-label="Accreditation cycle"
               value={cycle}
@@ -1217,23 +1339,24 @@ function App() {
               ))}
             </select>
             <label className="check"><input type="checkbox" checked={showArchivedCycles} onChange={(event) => { const show = event.target.checked; setShowArchivedCycles(show); if (!show && selectedCycle?.archived_at) setCycle(String(cycles.find((entry) => !entry.archived_at)?.id || "")); }} />Show archived cycles</label>
+            </>}
             <span className="avatar"><img src={mabiniLogoUrl} alt="" aria-hidden="true" /></span>
           </div>
         </header>
         <main className="content">
-          {selectedCycle?.is_demo && (
+          {page !== "archive" && selectedCycle?.is_demo && (
             <div className="demo-banner">
               <ShieldCheck size={16} />
               Demo cycle · Fictional requirements and evidence. For testing
               only.
             </div>
           )}
-          {selectedCycle?.status === "closed" && !selectedCycle.archived_at && (
+          {page !== "archive" && selectedCycle?.status === "closed" && !selectedCycle.archived_at && (
             <div className="demo-banner">
               Closed cycle · Records are read-only.
             </div>
           )}
-          {selectedCycle?.archived_at && <div className="demo-banner">Archived cycle · Preserved records are read-only. Archived {dateTime(selectedCycle.archived_at)}. {selectedCycle.archive_reason}</div>}
+          {page !== "archive" && selectedCycle?.archived_at && <div className="demo-banner">Archived cycle · Preserved records are read-only. Archived {dateTime(selectedCycle.archived_at)}. {selectedCycle.archive_reason}</div>}
           <ErrorBox error={error} />
           {notice && (
             <div className="notice" role="status">
@@ -1252,7 +1375,8 @@ function App() {
               Updating records…
             </div>
           )}
-          {!cycles.length && (
+          {page === "archive" && <ArchivePage key={user.id} refreshKey={archiveRevision} onRestore={(target) => setArchiveTransition({ ...target, action: "restore" })} />}
+          {!cycles.length && page !== "archive" && (
             <div className="panel empty">
               <h2>No assigned accreditation cycles</h2>
               <p>
