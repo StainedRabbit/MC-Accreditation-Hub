@@ -50,6 +50,11 @@ export type Area = Summary & {
   order: number;
   can_manage: boolean;
   can_delete: boolean;
+  archived_at: string | null;
+  archived_by: number | null;
+  archive_reason: string;
+  can_archive: boolean;
+  can_restore: boolean;
   can_upload: boolean;
 };
 export type Decision = {
@@ -63,6 +68,7 @@ export type Submission = {
   mapping: number;
   version: number;
   version_number: number;
+  content_type: string;
   criteria_revision: number | null;
   legacy_submission_mode: boolean;
   document_title: string;
@@ -165,7 +171,7 @@ export type Certification = {
 export type PackageItem = {
   mapping: number; item: number; item_label: string; document: string; document_title: string;
   version: number; version_number: number; original_name: string; checksum: string;
-  valid_until: string | null; note: string;
+  valid_until: string | null; note: string; content_type?: string;
 };
 export type PackageChoice = Omit<PackageItem, "document" | "note">;
 export type PackageAttempt = {

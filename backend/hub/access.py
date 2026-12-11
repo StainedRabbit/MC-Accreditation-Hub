@@ -57,6 +57,8 @@ def require_assignee_or_coordinator_override(user, requirement, override_reason,
 
 
 def require_document_steward_or_coordinator_override(user, document, override_reason, operation):
+    if document.area.archived_at or document.area.cycle.archived_at:
+        raise ValidationError('Archived records are read-only. Restore the record before changing it.')
     if document.steward_id == user.id:
         return False
     if document.steward_id is None:
@@ -182,5 +184,7 @@ def lock_active_cycles(*cycle_ids):
 
 
 def require_unarchived_requirement(requirement):
-    if not Requirement.objects.filter(pk=requirement.pk, archived_at__isnull=True, area__cycle__archived_at__isnull=True).exists():
+    if not Requirement.objects.filter(pk=requirement.pk, archived_at__isnull=True,
+                                      area__archived_at__isnull=True,
+                                      area__cycle__archived_at__isnull=True).exists():
         raise ValidationError('Archived records are read-only. Restore the record before changing it.')

@@ -105,11 +105,11 @@ def requirement_result(requirement):
 
 def summary(requirements):
     requirements = list(requirements)
-    results = [requirement_result(r) for r in requirements if r.active and r.applicable and not r.archived_at and not r.area.cycle.archived_at]
+    results = [requirement_result(r) for r in requirements if r.active and r.applicable and not r.archived_at and not r.area.archived_at and not r.area.cycle.archived_at]
     total = len(results)
     counts = {s: sum(r['status'] == s for r in results) for s in ['complete', 'for_verification', 'needs_revision', 'ready_for_completion_review', 'in_progress', 'missing']}
     return {**counts, 'total': total, 'overdue_count': sum(r['overdue'] for r in results), 'percentage': round(100 * counts['complete'] / total, 2) if total else None,
-            'excluded': sum(r.active and not r.applicable and not r.archived_at and not r.area.cycle.archived_at for r in requirements),
+            'excluded': sum(r.active and not r.applicable and not r.archived_at and not r.area.archived_at and not r.area.cycle.archived_at for r in requirements),
             'formula': '100 × complete applicable requirements / total applicable requirements', 'formula_version': 3}
 
 

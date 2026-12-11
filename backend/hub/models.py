@@ -63,6 +63,9 @@ class Area(models.Model):
     title = models.CharField(max_length=180)
     icon = models.CharField(max_length=10, default='📁')
     order = models.PositiveIntegerField(default=0)
+    archived_at = models.DateTimeField(null=True, blank=True)
+    archived_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name="archived_areas")
+    archive_reason = models.TextField(blank=True)
 
     class Meta:
         ordering = ['order', 'id']

@@ -140,9 +140,9 @@ function ErrorBox({ error }: { error: string }) {
   ) : null;
 }
 
-const canPreview = (version: Version) => ["application/pdf", "image/jpeg", "image/png"].includes(version.content_type);
+const canPreview = (version: Pick<Version, "content_type">) => ["application/pdf", "image/jpeg", "image/png"].includes(version.content_type);
 
-function EvidencePreview({ version }: { version: Version }) {
+function EvidencePreview({ version }: { version: Pick<Version, "id" | "original_name" | "content_type"> }) {
   const src = apiUrl(`document-versions/${version.id}/preview/`);
   return version.content_type === "application/pdf"
     ? <iframe className="evidence-preview-pdf" title={`Preview of ${version.original_name}`} src={src} />
@@ -505,6 +505,7 @@ function App() {
   const [submissionSort, setSubmissionSort] = useState<SortState>(newestSort);
   const [reportSort, setReportSort] = useState<SortState>(newestSort);
   const [showArchivedCycles, setShowArchivedCycles] = useState(false),
+    [showArchivedAreas, setShowArchivedAreas] = useState(false),
     [showArchivedRequirements, setShowArchivedRequirements] = useState(false);
   const [cycles, setCycles] = useState<Cycle[]>([]),
     [cycle, setCycle] = useState(""),
@@ -542,7 +543,7 @@ function App() {
     [editing, setEditing] = useState<Requirement | null>(null);
   const [security, setSecurity] = useState(false),
     [cycleTransition, setCycleTransition] = useState<"close" | "reopen" | null>(null),
-    [archiveTransition, setArchiveTransition] = useState<{ kind: "cycle" | "requirement"; action: "archive" | "restore"; id: number; title: string } | null>(null);
+    [archiveTransition, setArchiveTransition] = useState<{ kind: "cycle" | "area" | "requirement"; action: "archive" | "restore"; id: number; title: string } | null>(null);
   const [areaForm, setAreaForm] = useState<Area | "new" | null>(null);
   const [areaAccess, setAreaAccess] = useState<Area | null>(null);
   const [areaComments, setAreaComments] = useState<Area | null>(null);
@@ -618,6 +619,7 @@ function App() {
     setReportOverdue(false);
     setReportArchived(false);
     setShowArchivedCycles(false);
+    setShowArchivedAreas(false);
     setShowArchivedRequirements(false);
     setUpload(null);
     setReview(null);
@@ -677,7 +679,7 @@ function App() {
     try {
       const suffix = `?cycle=${cycle}`;
       const [a, r, d, s, p, c] = await Promise.all([
-        api<Area[]>("areas/" + suffix),
+        api<Area[]>("areas/" + suffix + (showArchivedAreas ? "&archived=1" : "")),
         api<Requirement[]>("requirements/" + suffix + (showArchivedRequirements || selectedCycle?.archived_at ? "&archived=1" : "")),
         api<Document[]>("documents/" + suffix),
         api<Submission[]>("submissions/" + suffix),
@@ -723,7 +725,7 @@ function App() {
     return () => {
       requestGeneration.current += 1;
     };
-  }, [cycle, user, showArchivedRequirements, selectedCycle?.archived_at]);
+  }, [cycle, user, showArchivedAreas, showArchivedRequirements, selectedCycle?.archived_at]);
   const visibleCycles = cycles.filter((entry) => showArchivedCycles || !entry.archived_at);
   useEffect(() => {
     if (mobile) {
@@ -937,7 +939,7 @@ function App() {
   async function transitionArchive(action: "archive" | "restore", rationale: string) {
     if (!archiveTransition) return;
     const target = archiveTransition;
-    const endpoint = target.kind === "cycle" ? `cycles/${target.id}/${action}/` : `requirements/${target.id}/${action}/`;
+    const endpoint = target.kind === "cycle" ? `cycles/${target.id}/${action}/` : target.kind === "area" ? `areas/${target.id}/${action}/` : `requirements/${target.id}/${action}/`;
     const result = await post<{ detail: string }>(endpoint, { rationale });
     if (target.kind === "cycle") {
       setCycles(await api<Cycle[]>("cycles/?archived=1"));
@@ -945,6 +947,11 @@ function App() {
       setReportArchived(action === "archive");
       setShowArchivedRequirements(action === "archive");
       invalidateReport();
+    } else if (target.kind === "area") {
+      if (action === "archive") {
+        setShowArchivedAreas(true);
+        setShowArchivedRequirements(true);
+      }
     } else {
       setShowArchivedRequirements(action === "archive");
     }
@@ -1198,6 +1205,7 @@ function App() {
                 setOverdueOnly(false);
                 setReportOverdue(false);
                 setReportArchived(Boolean(cycles.find((entry) => String(entry.id) === nextCycle)?.archived_at));
+                setShowArchivedAreas(false);
                 setShowArchivedRequirements(false);
                 setCycle(nextCycle);
               }}
@@ -1431,9 +1439,9 @@ function App() {
           {security && <PasswordChangeModal close={() => setSecurity(false)} changed={changed} />}
           {archiveTransition && <ArchiveTransitionModal target={archiveTransition} close={() => setArchiveTransition(null)} submit={transitionArchive} />}
           {cycleTransition && selectedCycle && <CycleTransitionModal cycle={selectedCycle} action={cycleTransition} close={() => setCycleTransition(null)} submit={transitionCycle} />}
-          {areaForm && selectedCycle && <AreaForm cycle={selectedCycle.id} editing={areaForm === "new" ? null : areaForm} close={() => setAreaForm(null)} saved={async () => { setAreaForm(null); await changed("Accreditation area saved."); }} />}
+          {areaForm && selectedCycle && <AreaForm cycle={selectedCycle.id} editing={areaForm === "new" ? null : areaForm} close={() => setAreaForm(null)} archive={() => { if (areaForm !== "new") { const target = areaForm; setAreaForm(null); setArchiveTransition({ kind: "area", action: "archive", id: target.id, title: target.title }); } }} saved={async () => { setAreaForm(null); await changed("Accreditation area saved."); }} />}
           {areaAccess && <AreaAccessForm area={areaAccess} close={() => setAreaAccess(null)} />}
-          {areaComments && <AreaComments area={areaComments} canComment={user.assignments.some((grant) => grant.role === "viewer" && grant.cycle_id === areaComments.cycle && (grant.area_id === null || grant.area_id === areaComments.id)) && selectedCycle?.status === "active" && !selectedCycle.archived_at} close={() => setAreaComments(null)} />}
+          {areaComments && <AreaComments area={areaComments} canComment={!areaComments.archived_at && user.assignments.some((grant) => grant.role === "viewer" && grant.cycle_id === areaComments.cycle && (grant.area_id === null || grant.area_id === areaComments.id)) && selectedCycle?.status === "active" && !selectedCycle.archived_at} close={() => setAreaComments(null)} />}
           {page === "areas" && (
             <>
               <div className="page-heading">
@@ -1445,12 +1453,14 @@ function App() {
                 </div>
                 {canAddArea && <button className="primary" onClick={() => setAreaForm("new")}><Plus size={17} /> Add Area</button>}
               </div>
+              <label className="check"><input type="checkbox" checked={showArchivedAreas} onChange={(event) => setShowArchivedAreas(event.target.checked)} />Show archived areas</label>
               <div className="area-grid">
                 {[...areas].sort((a, b) => b.id - a.id).map((a) => (
                   <div className="area-card-shell" key={a.id}>
                   <button
                     className="panel area-card"
                     onClick={() => {
+                      if (a.archived_at) setShowArchivedRequirements(true);
                       navigate("requirements");
                       setAreaFilter(String(a.id));
                     }}
@@ -1461,6 +1471,7 @@ function App() {
                     </div>
                     <h3>{a.title}</h3>
                     <small className="area-code">{a.code}</small>
+                    {a.archived_at && <p><span className="badge archived">Archived</span> {a.archive_reason}</p>}
                     <p><strong>{a.total === 0 ? "N/A" : a.complete === a.total ? "Complete" : "In progress"}</strong></p>
                     <Progress value={a.percentage} label={`${a.title} compliance`} />
                     <div className="area-counts">
@@ -1486,6 +1497,7 @@ function App() {
                     {canAddArea && <button className="secondary" onClick={() => setAreaAccess(a)}>Assign users</button>}
                     {a.can_delete && <button className="danger" onClick={() => void deleteArea(a)}><Trash2 size={15} /> Delete</button>}
                   </div>}
+                  {a.can_restore && <div className="area-card-actions"><button className="secondary" onClick={() => setArchiveTransition({ kind: "area", action: "restore", id: a.id, title: a.title })}>Restore area</button></div>}
                   <div className="area-card-actions"><button className="secondary" onClick={() => setAreaComments(a)}>Area comments</button></div>
                   </div>
                 ))}
@@ -2349,10 +2361,11 @@ function selectedAreaRoles(roles: AreaUserRoles) {
   return Object.entries(roles).filter(([, role]) => role).map(([user, role]) => ({ user: Number(user), role }));
 }
 
-function AreaForm({ cycle, editing, close, saved }: {
+function AreaForm({ cycle, editing, close, archive, saved }: {
   cycle: number;
   editing: Area | null;
   close: () => void;
+  archive: () => void;
   saved: () => Promise<void>;
 }) {
   const [error, setError] = useState("");
@@ -2403,7 +2416,7 @@ function AreaForm({ cycle, editing, close, saved }: {
         <AreaUserRoleSelector candidates={candidates} roles={roles} setRoles={setRoles} />
         {selectedUsers.length > 0 && <label>Assignment reason<textarea name="assignment_reason" required maxLength={1000} /></label>}
       </fieldset>}
-      <div className="form-actions"><button className="secondary" type="button" onClick={close}>Cancel</button>
+      <div className="form-actions">{editing?.can_archive && <button className="danger" type="button" onClick={archive}>Archive area</button>}<button className="secondary" type="button" onClick={close}>Cancel</button>
         <button className="primary" disabled={busy}>{busy ? "Saving…" : editing ? "Save changes" : "Add area"}</button></div>
     </form>
   </Modal>;
@@ -3162,7 +3175,9 @@ function PackageReviewForm({ attempt, close, saved }: { attempt: PackageAttempt;
       {requirement && <><h4>Current criteria · revision {requirement.criteria_revision}</h4><p>{requirement.description || "No general criteria"}</p>
         {requirement.items?.map((item) => <p key={item.id}>{item.label}{item.mandatory ? " (mandatory)" : ""}: {item.criteria || "No item criteria"}</p>)}</>}
       <h4>Pinned evidence</h4>
-      {freshAttempt.items.map((item) => <p key={item.mapping}>{item.item_label} · {item.document_title} · {item.original_name} · version {item.version_number} · SHA-256 {item.checksum} · valid until {item.valid_until || "No expiry"} · {item.note || "No item note"} <a href={apiUrl(`document-versions/${item.version}/download/`)}>Download exact version</a></p>)}
+      {freshAttempt.items.map((item) => <div key={item.mapping}><p>{item.item_label} · {item.document_title} · {item.original_name} · version {item.version_number} · SHA-256 {item.checksum} · valid until {item.valid_until || "No expiry"} · {item.note || "No item note"} <a href={apiUrl(`document-versions/${item.version}/download/`)}>Download exact version</a></p>
+        {item.content_type && canPreview({ content_type: item.content_type }) && <div className="requirement-file-preview"><h5>Evidence preview · {item.original_name}</h5><EvidencePreview version={{ id: item.version, original_name: item.original_name, content_type: item.content_type }} /></div>}
+      </div>)}
       {freshAttempt.source_attempt && <p>Prior attempt {freshAttempt.source_attempt_number}: {sourceAttempt?.decision
         ? `${labels[sourceAttempt.decision.outcome] || sourceAttempt.decision.outcome} by ${sourceAttempt.decision.reviewer} · ${sourceAttempt.decision.comment || "No comment"}`
         : sourceAttempt ? `No review decision · status ${labels[sourceAttempt.status] || sourceAttempt.status}` : "Prior attempt decision is not visible to your role."}</p>}
@@ -3255,6 +3270,7 @@ function ReviewForm({
             {freshSubmission?.criteria_revision == null && <p className="muted">This legacy submission has no recorded historical criteria revision. The criteria above are current criteria.</p>}
           </section>}
           {previousDecision && <p>Most recent prior decision for this mapping: {labels[previousDecision.outcome] || previousDecision.outcome} by {previousDecision.reviewer} · {previousDecision.comment || "No comment"} · {dateTime(previousDecision.created_at)}</p>}
+          {freshSubmission && canPreview(freshSubmission) && <div className="requirement-file-preview"><h3>Evidence preview · {freshSubmission.original_name}</h3><EvidencePreview version={{ id: freshSubmission.version, original_name: freshSubmission.original_name, content_type: freshSubmission.content_type }} /></div>}
           <a
             className="link"
             href={apiUrl(`document-versions/${freshSubmission?.version ?? submission.version}/download/`)}
@@ -3445,7 +3461,7 @@ function PasswordRecovery({ close, uid, token }: { close: () => void; uid: strin
   </Modal>;
 }
 
-function ArchiveTransitionModal({ target, close, submit }: { target: { kind: "cycle" | "requirement"; action: "archive" | "restore"; id: number; title: string }; close: () => void; submit: (action: "archive" | "restore", rationale: string) => Promise<void> }) {
+function ArchiveTransitionModal({ target, close, submit }: { target: { kind: "cycle" | "area" | "requirement"; action: "archive" | "restore"; id: number; title: string }; close: () => void; submit: (action: "archive" | "restore", rationale: string) => Promise<void> }) {
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const archiving = target.action === "archive";
   async function save(e: React.FormEvent<HTMLFormElement>) {
@@ -3453,12 +3469,16 @@ function ArchiveTransitionModal({ target, close, submit }: { target: { kind: "cy
     try { await submit(target.action, String(new FormData(e.currentTarget).get("rationale") || "")); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-  return <Modal title={`${archiving ? "Archive" : "Restore"} ${target.kind}`} close={close}>
+  const label = target.kind === "area" ? "accreditation area" : target.kind;
+  const description = archiving
+    ? target.kind === "area" ? "Remove this area and its requirements from current monitoring. Its evidence, decisions, and audit history remain available as read only records." : "Remove this record from current monitoring. Its evidence, decisions, and audit history remain available under the same access scope."
+    : target.kind === "cycle" ? "Return this cycle to Closed. Reopening is a separate action." : target.kind === "area" ? "Return this area and its requirements to current monitoring." : "Return this requirement to current monitoring with its previous status and applicability.";
+  return <Modal title={`${archiving ? "Archive" : "Restore"} ${label}`} close={close}>
     <form onSubmit={save}>
       <ErrorBox error={error} />
-      <div className="review-context"><h3>{target.title}</h3><p>{archiving ? "Remove this record from current monitoring. Its evidence, decisions, and audit history remain available under the same access scope." : target.kind === "cycle" ? "Return this cycle to Closed. Reopening is a separate action." : "Return this requirement to current monitoring with its previous status and applicability."}</p></div>
+      <div className="review-context"><h3>{target.title}</h3><p>{description}</p></div>
       <label>Reason for {archiving ? "archiving" : "restoring"}<textarea name="rationale" rows={4} required maxLength={4000} /></label>
-      <div className="form-actions"><button type="button" className="secondary" onClick={close}>Cancel</button><button className={archiving ? "danger" : "primary"} disabled={busy}>{busy ? "Saving…" : `${archiving ? "Archive" : "Restore"} ${target.kind}`}</button></div>
+      <div className="form-actions"><button type="button" className="secondary" onClick={close}>Cancel</button><button className={archiving ? "danger" : "primary"} disabled={busy}>{busy ? "Saving…" : `${archiving ? "Archive" : "Restore"} ${label}`}</button></div>
     </form>
   </Modal>;
 }

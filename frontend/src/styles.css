@@ -1261,6 +1261,8 @@ dialog:has(.requirement-file-preview) {
   margin: 0 auto;
   object-fit: contain;
 }
+.review-context .evidence-preview-pdf { height: min(42vh, 420px); }
+.review-context .evidence-preview-image { max-height: min(42vh, 420px); }
 dialog::backdrop {
   background: #0c204b88;
   backdrop-filter: blur(3px);

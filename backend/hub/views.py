@@ -255,19 +255,20 @@ def req_data(req, user, detail=False):
     result_data = requirement_result(req)
     certification = result_data.pop('latest_certification')
     is_coordinator = areas_for(user, ['coordinator']).filter(pk=req.area_id).exists()
-    can_certify = req.area.cycle.status == 'active' and not req.area.cycle.archived_at and not req.archived_at and is_coordinator
+    can_certify = req.area.cycle.status == 'active' and not req.area.cycle.archived_at and not req.area.archived_at and not req.archived_at and is_coordinator
     result = {'id': req.id, 'code': req.code, 'title': req.title, 'description': req.description,
         'area': req.area_id, 'area_title': req.area.title, 'icon': req.area.icon, 'cycle': req.area.cycle_id,
         'responsible': req.responsible, 'responsible_user': req.responsible_user_id, 'deadline': req.deadline, 'active': req.active,
         'applicable': req.applicable, 'exclusion_reason': req.exclusion_reason,
-        'archived_at': req.archived_at, 'archived_by': req.archived_by_id if is_coordinator else None,
-        'archive_reason': req.archive_reason if is_coordinator else '', **result_data,
+        'archived_at': req.archived_at or req.area.archived_at or req.area.cycle.archived_at,
+        'archived_by': req.archived_by_id if req.archived_at and is_coordinator else req.area.archived_by_id if req.area.archived_at and is_coordinator else None,
+        'archive_reason': req.archive_reason if req.archived_at else req.area.archive_reason if req.area.archived_at else req.area.cycle.archive_reason if req.area.cycle.archived_at else '', **result_data,
         'criteria_revision': req.criteria_revision,
         'legacy_submission_mode': req.legacy_submission_mode,
         'can_manage': can_certify,
         'can_assign': can_certify,
-        'can_upload': req.area.cycle.status == 'active' and not req.area.cycle.archived_at and not req.archived_at and (is_active_assignee(user, req) or can_certify),
-        'can_archive': can_certify, 'can_restore': bool(req.archived_at) and req.area.cycle.status == 'active' and not req.area.cycle.archived_at and areas_for(user, ['coordinator']).filter(pk=req.area_id).exists()}
+        'can_upload': req.area.cycle.status == 'active' and not req.area.cycle.archived_at and not req.area.archived_at and not req.archived_at and (is_active_assignee(user, req) or can_certify),
+        'can_archive': can_certify, 'can_restore': bool(req.archived_at) and req.area.cycle.status == 'active' and not req.area.cycle.archived_at and not req.area.archived_at and areas_for(user, ['coordinator']).filter(pk=req.area_id).exists()}
     if detail:
         result['assignments'] = [assignment_data(a) for a in req.user_assignments.filter(active=True).select_related('user')]
         result['items'] = [{'id': i.id, 'label': i.label, 'criteria': i.criteria, 'mandatory': i.mandatory,
@@ -349,7 +350,7 @@ def package_item_snapshot(entry):
 
 def package_data(package, user):
     requirement = package.requirement
-    writable = requirement.area.cycle.status == 'active' and not requirement.area.cycle.archived_at and not requirement.archived_at
+    writable = requirement.area.cycle.status == 'active' and not requirement.area.cycle.archived_at and not requirement.area.archived_at and not requirement.archived_at
     editable = package.status == 'draft' and package.owner_id == user.id and writable
     reviewable = package.status == 'submitted' and writable and not certification_is_open(requirement) and (
         areas_for(user, REVIEW_ROLES).filter(pk=requirement.area_id).exists()) and user.id != package.owner_id and not any(
@@ -361,7 +362,7 @@ def package_data(package, user):
             'status': package.status, 'notes': package.notes, 'criteria_revision': package.criteria_revision,
             'criteria_snapshot': package.criteria_snapshot, 'withdrawal_reason': package.withdrawal_reason,
             'created_at': package.created_at, 'submitted_at': package.submitted_at, 'resolved_at': package.resolved_at,
-            'items': [entry.snapshot or package_item_snapshot(entry) for entry in package.items.all()],
+            'items': [{**(entry.snapshot or package_item_snapshot(entry)), 'content_type': entry.version.content_type} for entry in package.items.all()],
             'decision': {'outcome': package.decision.outcome, 'comment': package.decision.comment,
                          'reviewer': package.decision.reviewer.get_full_name() or package.decision.reviewer.username,
                          'created_at': package.decision.created_at} if hasattr(package, 'decision') else None,
@@ -405,6 +406,7 @@ def submission_data(sub, user):
     version = sub.version
     current = sub.mapping.submissions.order_by('-id').first().id == sub.id
     return {'id': sub.id, 'mapping': sub.mapping_id, 'version': sub.version_id, 'version_number': sub.version.number,
+        'content_type': sub.version.content_type,
         'criteria_revision': sub.criteria_revision,
         'original_name': version.original_name, 'checksum': version.checksum,
         'valid_until': version.valid_until, 'uploaded_by': version.uploaded_by.get_full_name() or version.uploaded_by.username,
@@ -418,6 +420,7 @@ def submission_data(sub, user):
             and sub.version.uploaded_by_id != user.id and sub.submitted_by_id != user.id
             and sub.mapping.item.requirement.area.cycle.status == 'active'
             and not sub.mapping.item.requirement.archived_at
+            and not sub.mapping.item.requirement.area.archived_at
             and not sub.mapping.item.requirement.area.cycle.archived_at
             and areas_for(user, REVIEW_ROLES).filter(pk=sub.mapping.item.requirement.area_id).exists(),
         'decision': {'outcome': decision.outcome, 'comment': decision.comment,
@@ -457,8 +460,8 @@ def doc_data(doc, user):
         'custodian': doc.custodian.get_full_name() or doc.custodian.username,
         'steward': (doc.steward.get_full_name() or doc.steward.username) if doc.steward else None,
         'steward_id': doc.steward_id,
-        'can_upload': doc.area.cycle.status == 'active' and (doc.steward_id == user.id or is_scoped_coordinator(user, doc.area)),
-        'can_delegate_stewardship': doc.area.cycle.status == 'active' and is_scoped_coordinator(user, doc.area),
+        'can_upload': doc.area.cycle.status == 'active' and not doc.area.cycle.archived_at and not doc.area.archived_at and (doc.steward_id == user.id or is_scoped_coordinator(user, doc.area)),
+        'can_delegate_stewardship': doc.area.cycle.status == 'active' and not doc.area.cycle.archived_at and not doc.area.archived_at and is_scoped_coordinator(user, doc.area),
         'mappings': linked_mappings}
 
 
@@ -560,6 +563,11 @@ class AreasView(APIView):
         qs = areas_for(request.user)
         if query_id(request, 'cycle'):
             qs = qs.filter(cycle_id=request.query_params['cycle'])
+        archived = request.query_params.get('archived', '')
+        if archived not in ('', '1'):
+            raise ValidationError({'archived': 'Use 1 to show archived areas.'})
+        if not archived:
+            qs = qs.filter(archived_at__isnull=True)
         return Response([area_data(a, request.user) for a in qs])
 
     @transaction.atomic
@@ -623,9 +631,10 @@ class AreaAccessView(APIView):
             data = payload(AreaBulkAccessInput, request).validated_data
             area = self.area_for_manager(request, pk)
             cycle = Cycle.objects.select_for_update().get(pk=area.cycle_id)
+            area = Area.objects.select_for_update().get(pk=area.pk)
             if not has_cyclewide_coordinator(request.user, cycle):
                 raise PermissionDenied('A cycle-wide Coordinator grant is required.')
-            if cycle.status != 'active' or cycle.archived_at:
+            if cycle.status != 'active' or cycle.archived_at or area.archived_at:
                 raise ValidationError('Assignments can be changed only in an active cycle.')
             user_ids = [entry['user'] for entry in data['user_roles']]
             if len(user_ids) != len(set(user_ids)) or request.user.pk in user_ids:
@@ -644,9 +653,10 @@ class AreaAccessView(APIView):
         data = payload(AreaAccessInput, request).validated_data
         area = self.area_for_manager(request, pk)
         cycle = Cycle.objects.select_for_update().get(pk=area.cycle_id)
+        area = Area.objects.select_for_update().get(pk=area.pk)
         if not has_cyclewide_coordinator(request.user, cycle):
             raise PermissionDenied('A cycle-wide Coordinator grant is required.')
-        if cycle.status != 'active' or cycle.archived_at:
+        if cycle.status != 'active' or cycle.archived_at or area.archived_at:
             raise ValidationError('Assignments can be changed only in an active cycle.')
         if data['user'] == request.user.pk:
             raise ValidationError('You cannot change your own assignment.')
@@ -682,7 +692,8 @@ class AreaCommentsView(APIView):
     def post(self, request, pk):
         area = get_object_or_404(areas_for(request.user, ['viewer']).select_related('cycle'), pk=pk)
         cycle = Cycle.objects.select_for_update().get(pk=area.cycle_id)
-        if cycle.status != 'active' or cycle.archived_at:
+        area = Area.objects.select_for_update().get(pk=area.pk)
+        if cycle.status != 'active' or cycle.archived_at or area.archived_at:
             raise ValidationError('Comments can be added only in an active cycle.')
         require_area(request.user, area, ['viewer'])
         data = payload(AreaCommentInput, request).validated_data
@@ -700,11 +711,15 @@ def area_has_records(area):
 
 
 def area_data(area, user):
-    scoped_coordinator = area.cycle.status == 'active' and areas_for(user, ['coordinator']).filter(pk=area.pk).exists()
+    scoped_coordinator = area.cycle.status == 'active' and not area.cycle.archived_at and not area.archived_at and areas_for(user, ['coordinator']).filter(pk=area.pk).exists()
+    can_restore = bool(area.archived_at) and area.cycle.status == 'active' and not area.cycle.archived_at and areas_for(user, ['coordinator']).filter(pk=area.pk).exists()
     return {'id': area.id, 'cycle': area.cycle_id, 'title': area.title, 'code': area.code, 'icon': area.icon,
-            'order': area.order, 'can_manage': scoped_coordinator,
-            'can_delete': scoped_coordinator and not area_has_records(area),
-            'can_upload': area.cycle.status == 'active' and areas_for(user, WRITE_ROLES).filter(pk=area.pk).exists(),
+            'order': area.order, 'archived_at': area.archived_at,
+            'archived_by': area.archived_by_id if areas_for(user, ['coordinator']).filter(pk=area.pk).exists() else None,
+            'archive_reason': area.archive_reason if areas_for(user, ['coordinator']).filter(pk=area.pk).exists() else '',
+            'can_manage': scoped_coordinator, 'can_archive': scoped_coordinator, 'can_restore': can_restore,
+            'can_delete': scoped_coordinator and not area.archived_at and not area_has_records(area),
+            'can_upload': area.cycle.status == 'active' and not area.cycle.archived_at and not area.archived_at and areas_for(user, WRITE_ROLES).filter(pk=area.pk).exists(),
             **summary(with_evidence(area.requirements.all()))}
 
 
@@ -716,7 +731,7 @@ class AreaDetailView(APIView):
         area = get_object_or_404(Area.objects.select_for_update().select_related('cycle'), pk=pk)
         if not areas_for(request.user, ['coordinator']).filter(pk=area.pk).exists():
             raise PermissionDenied('You do not have permission to manage this accreditation area.')
-        if cycle.status != 'active':
+        if cycle.status != 'active' or cycle.archived_at or area.archived_at:
             raise ValidationError('Areas can be edited only in an active cycle.')
         serializer = payload(AreaInput, request, instance=area, partial=True)
         updated = serializer.save()
@@ -731,7 +746,7 @@ class AreaDetailView(APIView):
         area = get_object_or_404(Area.objects.select_for_update().select_related('cycle'), pk=pk)
         if not areas_for(request.user, ['coordinator']).filter(pk=area.pk).exists():
             raise PermissionDenied('You do not have permission to manage this accreditation area.')
-        if cycle.status != 'active':
+        if cycle.status != 'active' or cycle.archived_at or area.archived_at:
             raise ValidationError('Areas can be deleted only in an active cycle.')
         if area_has_records(area):
             raise ValidationError('Only an area with no linked assignments, requirements, documents, or audit history can be deleted.')
@@ -740,6 +755,40 @@ class AreaDetailView(APIView):
               area_code=area_code, cycle_id=cycle_id)
         area.delete()
         return Response(status=204)
+
+
+class AreaArchiveView(APIView):
+    action = 'archive'
+
+    @transaction.atomic
+    def post(self, request, pk):
+        cycle_id = get_object_or_404(Area.objects.only('cycle_id'), pk=pk).cycle_id
+        cycle = get_object_or_404(Cycle.objects.select_for_update(), pk=cycle_id)
+        area = get_object_or_404(Area.objects.select_for_update().select_related('cycle'), pk=pk)
+        if not areas_for(request.user, ['coordinator']).filter(pk=area.pk).exists():
+            raise PermissionDenied('You do not have permission to manage this accreditation area.')
+        reason = payload(CycleTransitionInput, request).validated_data['rationale']
+        if cycle.status != 'active' or cycle.archived_at:
+            raise ValidationError('Areas can be archived or restored only in an active cycle.')
+        if self.action == 'restore':
+            if not area.archived_at:
+                raise ValidationError('This area is not archived.')
+            area.archived_at, area.archived_by, area.archive_reason = None, None, ''
+            audit_action = 'area_restored'
+            message = 'Area restored to current monitoring.'
+        else:
+            if area.archived_at:
+                raise ValidationError('This area is already archived.')
+            area.archived_at, area.archived_by, area.archive_reason = timezone.now(), request.user, reason
+            audit_action = 'area_archived'
+            message = 'Area archived; its records remain available in archived views.'
+        area.save(update_fields=['archived_at', 'archived_by', 'archive_reason'])
+        audit(request.user, area, audit_action, area.title, area_id=area.pk, reason=reason)
+        return Response({'detail': message, 'archived_at': area.archived_at})
+
+
+class AreaRestoreView(AreaArchiveView):
+    action = 'restore'
 
 
 class ResponsibleUsersView(APIView):
@@ -769,9 +818,9 @@ class RequirementsView(APIView):
         if archived not in ('', '1'):
             raise ValidationError({'archived': 'Use 1 to show archived records.'})
         if archived:
-            qs = qs.filter(Q(archived_at__isnull=False) | Q(area__cycle__archived_at__isnull=False))
+            qs = qs.filter(Q(archived_at__isnull=False) | Q(area__archived_at__isnull=False) | Q(area__cycle__archived_at__isnull=False))
         else:
-            qs = qs.filter(archived_at__isnull=True, area__cycle__archived_at__isnull=True)
+            qs = qs.filter(archived_at__isnull=True, area__archived_at__isnull=True, area__cycle__archived_at__isnull=True)
         q = query_text(request, 'search')
         qs = qs.filter(Q(title__icontains=q) | Q(code__icontains=q) | Q(description__icontains=q) | Q(responsible__icontains=q))
         records = [req_data(r, request.user) for r in qs]
@@ -844,6 +893,8 @@ class RequirementArchiveView(APIView):
         lock_active_cycles(req.area.cycle_id)
         req = Requirement.objects.select_for_update().select_related('area__cycle').get(pk=pk)
         require_area(request.user, req.area, ['coordinator'])
+        if req.area.archived_at:
+            raise ValidationError('Restore the archived area before changing requirement lifecycle.')
         if req.archived_at:
             raise ValidationError('This requirement is already archived.')
         req.archived_at, req.archived_by, req.archive_reason = timezone.now(), request.user, reason
@@ -861,6 +912,8 @@ class RequirementRestoreView(APIView):
         lock_active_cycles(req.area.cycle_id)
         req = Requirement.objects.select_for_update().select_related('area__cycle').get(pk=pk)
         require_area(request.user, req.area, ['coordinator'])
+        if req.area.archived_at:
+            raise ValidationError('Restore the archived area before changing requirement lifecycle.')
         if not req.archived_at:
             raise ValidationError('This requirement is not archived.')
         req.archived_at, req.archived_by, req.archive_reason = None, None, ''
@@ -1827,8 +1880,8 @@ def report_rows(request):
         qs = qs.filter(area__cycle_id=cycle_id)
     if area_id:
         qs = qs.filter(area_id=area_id)
-    population = list(qs.filter(archived_at__isnull=True, area__cycle__archived_at__isnull=True).order_by('area__title', 'code'))
-    row_source = qs.filter(Q(archived_at__isnull=False) | Q(area__cycle__archived_at__isnull=False)) if requested_archived else population
+    population = list(qs.filter(archived_at__isnull=True, area__archived_at__isnull=True, area__cycle__archived_at__isnull=True).order_by('area__title', 'code'))
+    row_source = qs.filter(Q(archived_at__isnull=False) | Q(area__archived_at__isnull=False) | Q(area__cycle__archived_at__isnull=False)) if requested_archived else population
     rows = []
     for requirement in row_source:
         result = requirement_result(requirement)
@@ -1869,7 +1922,7 @@ def report_data(request):
         'rows': [{'id': requirement.id, 'code': requirement.code, 'title': requirement.title,
                   'area': requirement.area.title, 'responsible': requirement.responsible,
                   'deadline': requirement.deadline, 'status': result['status'], 'overdue': result['overdue'],
-                   'archived': bool(requirement.archived_at or requirement.area.cycle.archived_at),
+                   'archived': bool(requirement.archived_at or requirement.area.archived_at or requirement.area.cycle.archived_at),
                   'approved_items': result['approved_items'], 'required_items': result['required_items']}
                  for requirement, result in rows],
     }
@@ -1939,7 +1992,7 @@ class SearchView(APIView):
             except (ValueError, AttributeError):
                 raise ValidationError({'documents_after': 'Use a valid document cursor.'})
         cycle_id = query_id(request, 'cycle')
-        requirement_qs = scoped_requirements(request.user).filter(archived_at__isnull=True, area__cycle__archived_at__isnull=True)
+        requirement_qs = scoped_requirements(request.user).filter(archived_at__isnull=True, area__archived_at__isnull=True, area__cycle__archived_at__isnull=True)
         document_qs = documents_for(request.user).select_related('area', 'area__cycle')
         if cycle_id:
             requirement_qs = requirement_qs.filter(area__cycle_id=cycle_id)
