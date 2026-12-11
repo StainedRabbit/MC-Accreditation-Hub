@@ -1294,6 +1294,20 @@ dialog::backdrop {
   border-top: 1px solid #edf0f5;
   padding-top: 20px;
 }
+.area-archive-button {
+  margin-right: auto;
+  background: #fff1f2;
+  border-color: #fecdd3 !important;
+  color: #9f1239;
+}
+.area-archive-button:hover {
+  background: #ffe4e6;
+  border-color: #fda4af !important;
+}
+.area-archive-button:focus-visible {
+  outline: 3px solid #fda4af;
+  outline-offset: 2px;
+}
 .checklist-edit {
   padding-bottom: 15px;
   margin-bottom: 15px;

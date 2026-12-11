@@ -2416,7 +2416,7 @@ function AreaForm({ cycle, editing, close, archive, saved }: {
         <AreaUserRoleSelector candidates={candidates} roles={roles} setRoles={setRoles} />
         {selectedUsers.length > 0 && <label>Assignment reason<textarea name="assignment_reason" required maxLength={1000} /></label>}
       </fieldset>}
-      <div className="form-actions">{editing?.can_archive && <button className="danger" type="button" onClick={archive}>Archive area</button>}<button className="secondary" type="button" onClick={close}>Cancel</button>
+      <div className="form-actions">{editing?.can_archive && <button className="secondary area-archive-button" type="button" onClick={archive}>Archive area</button>}<button className="secondary" type="button" onClick={close}>Cancel</button>
         <button className="primary" disabled={busy}>{busy ? "Saving…" : editing ? "Save changes" : "Add area"}</button></div>
     </form>
   </Modal>;
